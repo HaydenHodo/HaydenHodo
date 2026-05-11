@@ -5,6 +5,8 @@
 --   The app should send either a JWT with a `dispatch_link_slug` claim or a
 --   request header named `x-dispatch-token` / `x-dispatch-slug` containing the
 --   link slug from `/s/<slug>`. RLS then exposes only the rows for that link.
+--   Anonymous sub access is intentionally narrow: the linked dispatch row, its
+--   house header, the dispatched items, their photos, and their trade labels.
 
 begin;
 
@@ -753,6 +755,20 @@ for select
 to authenticated
 using (public.can_access_community(community_id));
 
+drop policy if exists houses_sub_select_dispatched_link on public.houses;
+create policy houses_sub_select_dispatched_link
+on public.houses
+for select
+to anon
+using (
+  exists (
+    select 1
+    from public.dispatch_links dl
+    where dl.house_id = houses.id
+      and dl.slug = public.current_dispatch_link_slug()
+  )
+);
+
 drop policy if exists punch_lists_pm_all on public.punch_lists;
 create policy punch_lists_pm_all
 on public.punch_lists
@@ -783,6 +799,28 @@ on public.trade_categories
 for select
 to authenticated
 using (public.is_active_app_user());
+
+drop policy if exists trade_categories_sub_select_dispatched_items on public.trade_categories;
+create policy trade_categories_sub_select_dispatched_items
+on public.trade_categories
+for select
+to anon
+using (
+  exists (
+    select 1
+    from public.dispatch_links dl
+    join public.dispatch_link_items dli
+      on dli.dispatch_link_id = dl.id
+    join public.punch_items pi
+      on pi.id = dli.punch_item_id
+    join public.punch_lists pl
+      on pl.id = pi.punch_list_id
+    where dl.slug = public.current_dispatch_link_slug()
+      and pi.trade_id = trade_categories.id
+      and pl.house_id = dl.house_id
+      and pi.assigned_to_contact_id = dl.contact_id
+  )
+);
 
 drop policy if exists trade_contacts_pm_all on public.trade_contacts;
 create policy trade_contacts_pm_all
@@ -1025,6 +1063,8 @@ grant select, insert, update, delete on public.dispatch_link_items to authentica
 grant select, insert on public.audit_log to authenticated;
 grant usage, select on sequence public.audit_log_id_seq to authenticated;
 
+grant select on public.houses to anon;
+grant select on public.trade_categories to anon;
 grant select on public.trade_contacts to anon;
 grant select on public.punch_items to anon;
 grant update (status, completed_at) on public.punch_items to anon;
